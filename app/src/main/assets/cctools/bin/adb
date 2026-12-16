@@ -1,0 +1,19 @@
+#!/bin/sh
+# CC adb wrapper: finds a real adb inside Linux (Android SDK platform-tools or the distro package) and runs it.
+# Wireless debugging: use  cc-adb-setup  once to pair and connect, then plain  adb  works.
+set -u
+SELF=$(readlink -f "$0" 2>/dev/null || echo "$0")
+for candidate in \
+    "${ANDROID_HOME:-/opt/android-sdk}/platform-tools/adb" \
+    /usr/lib/android-sdk/platform-tools/adb \
+    /usr/bin/adb \
+    /usr/local/bin/adb
+do
+    [ -x "$candidate" ] || continue
+    real=$(readlink -f "$candidate" 2>/dev/null || echo "$candidate")
+    [ "$real" = "$SELF" ] && continue
+    exec "$candidate" "$@"
+done
+echo "adb is not installed in this Linux." >&2
+echo "Install it from the app:  Menu > Developer tools > Wireless ADB  (or: cc-adb-setup)" >&2
+exit 127

@@ -1,0 +1,55 @@
+#!/bin/bash
+# cc-send: send files or folders from this Linux to the phone's Outbox (Claude Code app).
+# Images, videos, ZIPs, documents, APKs: anything. A folder is packed into a .zip first.
+# On the phone, open the Outbox (the "Outbox" chip above the message box) to preview, save, open or share.
+OUT=/root/outbox
+if [ "$#" -eq 0 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  echo "Usage: cc-send <file-or-folder> [more ...]"
+  echo "Puts the files in $OUT so they show up in the phone's Outbox."
+  [ "$#" -eq 0 ] && exit 1 || exit 0
+fi
+mkdir -p "$OUT" || { echo "cc-send: cannot create $OUT" >&2; exit 1; }
+
+# A name that is safe in a URL and not yet used in the Outbox.
+uniq_name() {
+  n=$1; stem=${n%.*}; ext=""
+  case "$n" in *.*) [ "$stem" != "" ] && ext=".${n##*.}" ;; esac
+  [ -z "$ext" ] && stem=$n
+  c=1; cand=$n
+  while [ -e "$OUT/$cand" ]; do cand="${stem}_$c$ext"; c=$((c+1)); done
+  printf '%s' "$cand"
+}
+clean() { printf '%s' "$1" | sed 's/[^A-Za-z0-9._-]/_/g'; }
+
+rc=0
+for src in "$@"; do
+  if [ ! -e "$src" ]; then echo "cc-send: not found: $src" >&2; rc=1; continue; fi
+  base=$(basename -- "$(readlink -f -- "$src" 2>/dev/null || printf '%s' "$src")")
+  base=$(clean "$base")
+  if [ -d "$src" ]; then
+    name=$(uniq_name "$base.zip")
+    if command -v zip >/dev/null 2>&1; then
+      ( cd "$(dirname -- "$src")" && zip -qr "$OUT/$name" -- "$(basename -- "$src")" ) || { echo "cc-send: zip failed for $src" >&2; rc=1; continue; }
+    elif command -v python3 >/dev/null 2>&1; then
+      python3 - "$src" "$OUT/$name" <<'PY' || { echo "cc-send: zip failed for $src" >&2; rc=1; continue; }
+import os, sys, zipfile
+src, dst = sys.argv[1].rstrip('/'), sys.argv[2]
+root = os.path.dirname(os.path.abspath(src))
+with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
+    for d, _, files in os.walk(src):
+        for f in files:
+            p = os.path.join(d, f)
+            if os.path.isfile(p) and not os.path.islink(p):
+                z.write(p, os.path.relpath(p, root))
+PY
+    else
+      echo "cc-send: need zip or python3 to send a folder" >&2; rc=1; continue
+    fi
+  else
+    name=$(uniq_name "$base")
+    cp -f -- "$src" "$OUT/$name" || { echo "cc-send: copy failed for $src" >&2; rc=1; continue; }
+  fi
+  size=$(wc -c < "$OUT/$name" 2>/dev/null | tr -d ' ')
+  echo "Sent to phone Outbox: $name (${size:-?} bytes)"
+done
+exit $rc

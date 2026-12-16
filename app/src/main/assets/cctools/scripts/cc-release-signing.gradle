@@ -1,0 +1,33 @@
+// Managed by CC. Release signing for sandbox Android/Flutter builds.
+// Activated only when the host app exports the CCX_KEYSTORE_* environment
+// variables before launching the build; debug builds see no change at all.
+def ccStoreFile = System.getenv('CCX_KEYSTORE_FILE')
+def ccStorePassword = System.getenv('CCX_KEYSTORE_STORE_PASSWORD')
+def ccKeyAlias = System.getenv('CCX_KEYSTORE_KEY_ALIAS')
+def ccKeyPassword = System.getenv('CCX_KEYSTORE_KEY_PASSWORD')
+
+if (ccStoreFile && ccStorePassword && ccKeyAlias && ccKeyPassword) {
+    gradle.afterProject { project ->
+        if (!project.pluginManager.hasPlugin('com.android.application')) {
+            return
+        }
+        def androidExtension = project.extensions.findByName('android')
+        if (androidExtension == null) {
+            return
+        }
+        def keystoreFile = new File(ccStoreFile)
+        if (!keystoreFile.isFile()) {
+            project.logger.warn('CC release signing skipped, keystore missing: ' + ccStoreFile)
+            return
+        }
+        def signingConfig = androidExtension.signingConfigs.maybeCreate('ccRelease')
+        signingConfig.storeFile = keystoreFile
+        signingConfig.storePassword = ccStorePassword
+        signingConfig.keyAlias = ccKeyAlias
+        signingConfig.keyPassword = ccKeyPassword
+        // Force the release build type onto the CC managed key, even if the
+        // project already declares its own signingConfig for release.
+        androidExtension.buildTypes.getByName('release').signingConfig = signingConfig
+        project.logger.lifecycle('CC release signing enabled: ' + ccStoreFile)
+    }
+}

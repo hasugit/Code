@@ -1,0 +1,18 @@
+{
+ "owner": "shopfmbd",
+ "repo": "cc",
+ "branch": "",
+ "workflow": "build.yml",
+ "task": "assembleDebug",
+ "gradle": "9.8.2",
+ "jdk": "21",
+ "compiler": "javac",
+ "private": true,
+ "local": true,
+ "lastStatus": "",
+ "pushed": {},
+ "preset": "auto",
+ "applied": "",
+ "artifact": "",
+ "history": []
+}

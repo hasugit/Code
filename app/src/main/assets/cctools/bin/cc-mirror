@@ -1,0 +1,115 @@
+#!/bin/sh
+# cc-mirror [auto|status|reset]
+# Picks the fastest reachable package mirror for apt / apk, npm and pip (useful where the default
+# servers are slow or blocked). Every change is reversible with:  cc-mirror reset
+# Does not touch dnf / pacman / zypper repositories; npm and pip are switched on every distro.
+set -u
+ok()   { printf '  [ok]   %s\n' "$1"; }
+warn() { printf '  [--]   %s\n' "$1"; }
+say()  { printf '%s\n' "$1"; }
+
+[ -r /etc/os-release ] && . /etc/os-release
+ID="${ID:-unknown}"
+CODENAME="${VERSION_CODENAME:-}"
+
+# best URL...   -> prints the fastest URL that answers (empty when none do)
+best() {
+    b=""; bt=999
+    for u in "$@"; do
+        t=$(curl -4 -fsS -m 6 -r 0-1023 -o /dev/null -w '%{time_total}' "$u" 2>/dev/null) || continue
+        if awk "BEGIN{exit !($t < $bt)}"; then bt=$t; b=$u; fi
+    done
+    printf '%s' "$b"
+}
+
+# ---------- apt ----------
+apt_off() {
+    for f in /etc/apt/sources.list.d/*.sources; do [ -f "$f" ] && mv "$f" "$f.cc-off"; done
+    if [ -f /etc/apt/sources.list ] && [ ! -f /etc/apt/sources.list.cc-backup ]; then cp /etc/apt/sources.list /etc/apt/sources.list.cc-backup; fi
+    : > /etc/apt/sources.list
+}
+apt_reset() {
+    rm -f /etc/apt/sources.list.d/cc-mirrors.list
+    for f in /etc/apt/sources.list.d/*.cc-off; do [ -f "$f" ] && mv "$f" "${f%.cc-off}"; done
+    [ -f /etc/apt/sources.list.cc-backup ] && { cp /etc/apt/sources.list.cc-backup /etc/apt/sources.list; rm -f /etc/apt/sources.list.cc-backup; }
+}
+apt_auto() {
+    command -v apt-get >/dev/null 2>&1 || return 0
+    [ -n "$CODENAME" ] || { warn "apt: unknown release codename, skipped"; return 0; }
+    case "$ID" in
+        ubuntu)
+            comps="main restricted universe multiverse"
+            if [ "$(dpkg --print-architecture 2>/dev/null)" = "amd64" ]; then path=ubuntu; else path=ubuntu-ports; fi
+            cands=""; for h in mirrors.aliyun.com mirrors.tuna.tsinghua.edu.cn mirrors.ustc.edu.cn repo.huaweicloud.com mirrors.sjtug.sjtu.edu.cn; do cands="$cands https://$h/$path"; done
+            m=$(best $(for c in $cands; do echo "$c/dists/$CODENAME/InRelease"; done)); m=${m%/dists/*}
+            [ -n "$m" ] || { warn "apt: no mirror answered, kept your current sources"; return 0; }
+            apt_off
+            printf 'deb %s %s %s\ndeb %s %s-updates %s\ndeb %s %s-security %s\ndeb %s %s-backports %s\n' \
+                "$m" "$CODENAME" "$comps" "$m" "$CODENAME" "$comps" "$m" "$CODENAME" "$comps" "$m" "$CODENAME" "$comps" > /etc/apt/sources.list.d/cc-mirrors.list ;;
+        debian)
+            comps="main contrib non-free non-free-firmware"; [ "$CODENAME" = "bullseye" ] && comps="main contrib non-free"
+            cands=""; for h in mirrors.tuna.tsinghua.edu.cn mirrors.aliyun.com mirrors.ustc.edu.cn repo.huaweicloud.com; do cands="$cands https://$h/debian"; done
+            m=$(best $(for c in $cands; do echo "$c/dists/$CODENAME/InRelease"; done)); m=${m%/dists/*}
+            [ -n "$m" ] || { warn "apt: no mirror answered, kept your current sources"; return 0; }
+            sec="${m}-security"; case "$m" in */debian) ;; *) sec="$m" ;; esac
+            apt_off
+            printf 'deb %s %s %s\ndeb %s %s-updates %s\ndeb %s %s-security %s\n' \
+                "$m" "$CODENAME" "$comps" "$m" "$CODENAME" "$comps" "$sec" "$CODENAME" "$comps" > /etc/apt/sources.list.d/cc-mirrors.list ;;
+        kali)
+            cands=""; for h in mirrors.aliyun.com mirrors.tuna.tsinghua.edu.cn mirrors.ustc.edu.cn; do cands="$cands https://$h/kali"; done
+            m=$(best $(for c in $cands; do echo "$c/dists/kali-rolling/InRelease"; done)); m=${m%/dists/*}
+            [ -n "$m" ] || { warn "apt: no mirror answered, kept your current sources"; return 0; }
+            apt_off
+            printf 'deb %s kali-rolling main contrib non-free non-free-firmware\n' "$m" > /etc/apt/sources.list.d/cc-mirrors.list ;;
+        *) warn "apt: $ID is not handled, skipped"; return 0 ;;
+    esac
+    if apt-get update >/tmp/cc-mirror-apt.log 2>&1; then ok "apt -> $m"
+    else warn "apt update failed with $m, restoring your old sources (log: /tmp/cc-mirror-apt.log)"; apt_reset; fi
+}
+
+# ---------- apk ----------
+apk_reset() { [ -f /etc/apk/repositories.cc-backup ] && { cp /etc/apk/repositories.cc-backup /etc/apk/repositories; rm -f /etc/apk/repositories.cc-backup; }; }
+apk_auto() {
+    command -v apk >/dev/null 2>&1 || return 0
+    [ -r /etc/alpine-release ] || return 0
+    ver="v$(cut -d. -f1,2 /etc/alpine-release)"; arch=$(apk --print-arch 2>/dev/null || echo aarch64)
+    m=$(best https://mirrors.aliyun.com/alpine/$ver/main/$arch/APKINDEX.tar.gz https://mirrors.tuna.tsinghua.edu.cn/alpine/$ver/main/$arch/APKINDEX.tar.gz https://mirrors.ustc.edu.cn/alpine/$ver/main/$arch/APKINDEX.tar.gz)
+    m=${m%/$ver/*}
+    [ -n "$m" ] || { warn "apk: no mirror answered, kept your current repositories"; return 0; }
+    [ -f /etc/apk/repositories.cc-backup ] || cp /etc/apk/repositories /etc/apk/repositories.cc-backup
+    printf '%s/%s/main\n%s/%s/community\n' "$m" "$ver" "$m" "$ver" > /etc/apk/repositories
+    if apk update >/tmp/cc-mirror-apk.log 2>&1; then ok "apk -> $m"
+    else warn "apk update failed with $m, restoring (log: /tmp/cc-mirror-apk.log)"; apk_reset; fi
+}
+
+# ---------- npm ----------
+npm_auto() {
+    command -v npm >/dev/null 2>&1 || return 0
+    m=$(best https://registry.npmmirror.com/ https://repo.huaweicloud.com/repository/npm/ https://registry.npmjs.org/)
+    [ -n "$m" ] || { warn "npm: no registry answered"; return 0; }
+    npm config set registry "${m%/}" && ok "npm -> ${m%/}" || warn "npm config failed"
+}
+npm_reset() { command -v npm >/dev/null 2>&1 && npm config delete registry >/dev/null 2>&1; }
+
+# ---------- pip ----------
+pip_auto() {
+    m=$(best https://pypi.tuna.tsinghua.edu.cn/simple/pip/ https://mirrors.aliyun.com/pypi/simple/pip/ https://pypi.org/simple/pip/)
+    [ -n "$m" ] || { warn "pip: no index answered"; return 0; }
+    m=${m%/pip/}
+    mkdir -p /root/.config/pip && printf '[global]\nindex-url = %s\n' "$m" > /root/.config/pip/pip.conf && ok "pip -> $m"
+}
+pip_reset() { rm -f /root/.config/pip/pip.conf; }
+
+show_status() {
+    say "== apt";  if [ -f /etc/apt/sources.list.d/cc-mirrors.list ]; then sed 's/^/  /' /etc/apt/sources.list.d/cc-mirrors.list; else say "  (system default)"; fi
+    say "== apk";  if [ -f /etc/apk/repositories.cc-backup ]; then sed 's/^/  /' /etc/apk/repositories; else say "  (system default)"; fi
+    say "== npm";  command -v npm >/dev/null 2>&1 && printf '  %s\n' "$(npm config get registry 2>/dev/null)" || say "  npm not installed"
+    say "== pip";  if [ -f /root/.config/pip/pip.conf ]; then sed 's/^/  /' /root/.config/pip/pip.conf; else say "  (system default)"; fi
+}
+
+case "${1:-auto}" in
+    auto)   say "Testing mirrors, this takes a few seconds per tool..."; apt_auto; apk_auto; npm_auto; pip_auto; say; say "Undo anytime with: cc-mirror reset" ;;
+    status) show_status ;;
+    reset)  apt_reset; apk_reset; npm_reset; pip_reset; ok "all mirrors back to the defaults" ;;
+    *)      say "usage: cc-mirror [auto|status|reset]"; exit 2 ;;
+esac

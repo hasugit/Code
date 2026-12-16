@@ -1,0 +1,4 @@
+#!/bin/sh
+# cc-emu: connect Claude Code to an Android emulator or device (screenshots, taps, logcat, bug reports).
+# Run  cc-emu help  for details.
+exec python3 /opt/cc/scripts/android_emu_mcp_server.py --cli "$@"

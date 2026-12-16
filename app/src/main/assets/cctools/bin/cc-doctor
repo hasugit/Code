@@ -1,0 +1,29 @@
+#!/bin/sh
+# Quick health report for this Linux: distro, package manager, Node, Claude Code, Python, Java, adb, disk.
+ok()   { printf '  [ok]   %s\n' "$1"; }
+warn() { printf '  [--]   %s\n' "$1"; }
+echo "== System"
+[ -r /etc/os-release ] && . /etc/os-release && ok "${PRETTY_NAME:-unknown}"
+ok "arch: $(uname -m)"
+[ -r /etc/cc-distro ] && sed 's/^/         /' /etc/cc-distro
+echo "== Tools"
+for t in node npm claude python3 git rg curl java adb gradle flutter jadx cargo; do
+    if command -v "$t" >/dev/null 2>&1; then
+        v=$("$t" --version 2>&1 | head -n 1 | cut -c1-60)
+        ok "$t  $v"
+    else warn "$t not installed"; fi
+done
+echo "== Disk"
+df -h /root 2>/dev/null | tail -n 1 | awk '{print "  root: " $4 " free of " $2}'
+[ -d /sdcard ] && { ls /sdcard >/dev/null 2>&1 && ok "/sdcard readable" || warn "/sdcard not available (Settings > Phone storage)"; }
+echo "== Network"
+if curl -fsS -m 8 -o /dev/null https://registry.npmjs.org/ 2>/dev/null; then ok "npm registry reachable"; else warn "npm registry unreachable"; fi
+echo "== MCP helpers"
+for f in sqlite_mcp_server git_mcp_server codegraph_mcp_server websearch_mcp_server apktool_mcp_server android_emu_mcp_server; do
+    [ -f /opt/cc/scripts/$f.py ] && ok "$f.py" || warn "$f.py missing"
+done
+echo "== Android emulator"
+if command -v adb >/dev/null 2>&1; then
+    n=$(cc-emu devices 2>/dev/null | grep -c ' device ')
+    [ "${n:-0}" -gt 0 ] && ok "$n device(s) via cc-emu" || warn "no emulator/device connected (cc-emu setup)"
+else warn "adb not installed (cc-emu setup)"; fi
